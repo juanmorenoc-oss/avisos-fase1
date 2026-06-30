@@ -8,6 +8,7 @@ const {
   validateParam
 } = require('../responseHelper');
 const { parseGeneratedJsonString } = require('../utils');
+const { LLMCall } = require('../llm-call');
 
 const FILE_NAME_PRE = process.env.FILE_NAME_PRE;
 const FILE_NAME_PRO = process.env.FILE_NAME_PRO;
@@ -68,16 +69,9 @@ async function orquestadorPetition(req, res) {
           question: csvContent
         };
 
-        const response = await axios.post(API_LLM_URL, payloadLLM, {
-          headers: { 'Content-Type': 'application/json' },
-          auth: {
-            username: BASIC_CREDENTIAL_USERNAME,
-            password: BASIC_CREDENTIAL_PASSWORD
-          },
-          timeout: 5000
-        });
+        const response = await LLMCall(payloadLLM);
 
-        const rawGeneratedText = response.data.generatedText || response.data.generatedtext;
+        const rawGeneratedText = response.generatedText || response.generatedtext;
         const parsedResponse = parseGeneratedJsonString(rawGeneratedText);
 
         await firestore.collection('ava_avisos_db').doc(id_avisos_gcp).set({
