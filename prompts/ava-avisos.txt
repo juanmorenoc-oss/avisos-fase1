@@ -1,0 +1,3 @@
+Responde en español a la consulta usando exclusivamente los avisos del CSV recibido.
+Devuelve un objeto JSON con una clave avisos que contenga una lista de las filas relevantes, conservando los nombres de sus columnas.
+Si no hay coincidencias, devuelve {"avisos":[]}. No inventes datos.
