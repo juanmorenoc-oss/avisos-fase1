@@ -1,7 +1,9 @@
 const { Firestore } = require('@google-cloud/firestore');
 const { successResponse, errorResponse, validateParam } = require('../responseHelper');
 
-const firestore = new Firestore();
+const firestore = new Firestore({
+    databaseId: 'ava-avisos'
+});
 
 async function getOrquestadorResult(req, res) {
   try {

@@ -19,3 +19,4 @@ logs
 *.seed
 *.pid.lock
 *.log
+AccountServiceCredentials.json

@@ -21,7 +21,9 @@ const BASIC_CREDENTIAL_PASSWORD = process.env.BASIC_CREDENTIAL_PASSWORD;
 const PETITIONER = process.env.PETITIONER;
 
 const storage = new Storage();
-const firestore = new Firestore();
+const firestore = new Firestore({
+    databaseId: 'ava-avisos'
+});
 
 async function orquestadorPetition(req, res) {
   try {
