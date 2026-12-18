@@ -1,5 +1,4 @@
 const axios = require('axios');
-const { URL_LITELLM, MODELO } = require('./config-avisos');
 const { fechaMadrid, planTemporalDirecto, validarPlan, filtrarAvisos } = require('./utils');
 const PROMPT = require('./prompts/ava-avisos');
 
@@ -48,8 +47,8 @@ async function callLiteLLM(texto, hoy) {
 
     let respuesta;
     try {
-        respuesta = await axios.post(URL_LITELLM, {
-            model: MODELO,
+        respuesta = await axios.post(process.env.URL_LITELLM, {
+            model: process.env.LLM_MODEL,
             temperature: 0,
             response_format: { type: 'json_object' },
             messages: [
