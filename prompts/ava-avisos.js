@@ -1,3 +1,4 @@
+module.exports = `
 Interpreta consultas en español sobre un CSV de avisos.
 Devuelve exclusivamente un objeto JSON con esta estructura:
 {
@@ -36,3 +37,4 @@ Reglas de contenido:
 - El orden por defecto es "desc". "De menor a mayor", "más antiguos primero"
   y "ascendente" significan "asc".
 - No inventes filtros ni devuelvas filas del CSV.
+`.trim();

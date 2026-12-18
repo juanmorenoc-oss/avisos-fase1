@@ -1,10 +1,6 @@
 const axios = require('axios');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
-const { URL_LITELLM, MODELO } = require('./config-avisos');
 const { fechaMadrid, planTemporalDirecto, validarPlan, filtrarAvisos } = require('./utils');
-
-const PROMPT = readFileSync(path.join(__dirname, 'prompts', 'ava-avisos.txt'), 'utf8').trim();
+const PROMPT = require('./prompts/ava-avisos');
 
 // Flujo anterior de llm-repository, pendiente de borrar.
 // const { getIdToken } = require('./googleToken');
@@ -47,12 +43,17 @@ const PROMPT = readFileSync(path.join(__dirname, 'prompts', 'ava-avisos.txt'), '
 
 async function callLiteLLM(texto, hoy) {
     const token = process.env.LITELLM_TOKEN;
-    if (!token) throw new Error('Falta configurar LITELLM_TOKEN');
+    const url = process.env.URL_LITELLM;
+    const model = process.env.LLM_MODEL;
+
+    if (!token) throw new Error("Falta configurar LITELLM_TOKEN");
+    if (!url) throw new Error("Falta configurar URL_LITELLM");
+    if (!model) throw new Error("Falta configurar LLM_MODEL");
 
     let respuesta;
     try {
-        respuesta = await axios.post(URL_LITELLM, {
-            model: MODELO,
+        respuesta = await axios.post(url, {
+            model: model,
             temperature: 0,
             response_format: { type: 'json_object' },
             messages: [
