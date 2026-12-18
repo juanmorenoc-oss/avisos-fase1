@@ -1,10 +1,7 @@
 const axios = require('axios');
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
 const { URL_LITELLM, MODELO } = require('./config-avisos');
 const { fechaMadrid, planTemporalDirecto, validarPlan, filtrarAvisos } = require('./utils');
-
-const PROMPT = readFileSync(path.join(__dirname, 'prompts', 'ava-avisos.txt'), 'utf8').trim();
+const PROMPT = require('./prompts/ava-avisos');
 
 // Flujo anterior de llm-repository, pendiente de borrar.
 // const { getIdToken } = require('./googleToken');
