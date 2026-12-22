@@ -79,7 +79,7 @@ async function LLMCall({ text, question }) {
     validarPlan(plan);
 
     const avisos = filtrarAvisos(question, plan, hoy);
-    return { generatedText: JSON.stringify({ avisos }) };
+    return { generatedText: JSON.stringify({ value: avisos }) };
 }
 
 module.exports = { LLMCall, callLiteLLM };
