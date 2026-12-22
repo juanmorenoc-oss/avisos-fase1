@@ -21,7 +21,8 @@ const BASIC_CREDENTIAL_PASSWORD = process.env.BASIC_CREDENTIAL_PASSWORD;
 const PETITIONER = process.env.PETITIONER;
 
 const storage = new Storage();
-const firestore = new Firestore();
+// const firestore = new Firestore();
+const firestore = new Firestore({ databaseId: 'ava-avisos' });
 
 async function orquestadorPetition(req, res) {
   try {
@@ -92,7 +93,12 @@ async function orquestadorPetition(req, res) {
           timestamp: new Date()
         });
       }
-    })();
+    })().catch(error => {
+      // La petición ya recibió 202. También puede fallar la escritura del error.
+      console.error('No se pudo guardar el error en Firestore', {
+        id_avisos_gcp, code: error.code, message: error.message
+      });
+    });
 
   } catch (error) {
     console.error('Error sincrónico en orquestadorPetition:', error);
