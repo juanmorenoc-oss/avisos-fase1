@@ -81,7 +81,9 @@ function planTemporalDirecto(texto) {
         consulta = consulta.slice(0, orden.index).trim();
     }
 
+    // Solo se resuelve aquí si todo lo que sigue es un periodo reconocido.
     const periodo = consulta
+        .replace(/^avisos?\s+publicados?\s+(?:en\s+)?/, '')
         .replace(/^avisos\b\s*/, '')
         .replace(/^(?:de las|de la|del|de|las|la|el)\s+/, '')
         .trim();
@@ -230,67 +232,112 @@ function leerCsv(csv) {
     });
 }
 
-function fechaValida(valor) {
-    if (typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false;
-    const fecha = new Date(`${valor}T00:00:00Z`);
-    return Number.isFinite(fecha.getTime()) && fecha.toISOString().startsWith(valor);
-}
+// Validación del plan anterior de LiteLLM.
+// function fechaValida(valor) {
+//     if (typeof valor !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(valor)) return false;
+//     const fecha = new Date(`${valor}T00:00:00Z`);
+//     return Number.isFinite(fecha.getTime()) && fecha.toISOString().startsWith(valor);
+// }
+//
+// function validarPlan(plan) {
+//     const listaTexto = valor =>
+//         Array.isArray(valor) && valor.every(v => typeof v === 'string' && v.trim());
+//
+//     if (
+//         !plan ||
+//         !(plan.semanasAtras === null ||
+//             (Number.isSafeInteger(plan.semanasAtras) &&
+//              plan.semanasAtras >= 0 && plan.semanasAtras <= 5200)) ||
+//         !(plan.ultimasSemanas == null || (Number.isInteger(plan.ultimasSemanas) &&
+//             plan.ultimasSemanas >= 1 && plan.ultimasSemanas <= 5200)) ||
+//         typeof plan.mesPasado !== 'boolean' ||
+//         !Array.isArray(plan.meses) ||
+//         !plan.meses.every(m => m && Number.isInteger(m.mes) && m.mes >= 1 && m.mes <= 12 &&
+//             (m.anio === null || (Number.isInteger(m.anio) && m.anio >= 1000 && m.anio <= 9999))) ||
+//         !Array.isArray(plan.rangos) ||
+//         !plan.rangos.every(r => r && fechaValida(r.desde) && fechaValida(r.hasta) &&
+//             r.desde <= r.hasta) ||
+//         !listaTexto(plan.marcas) ||
+//         !listaTexto(plan.terminosTitulo) ||
+//         !['asc', 'desc'].includes(plan.orden)
+//     ) {
+//         throw new Error('Plan de búsqueda de avisos no válido');
+//     }
+// }
 
-function validarPlan(plan) {
-    const listaTexto = valor =>
-        Array.isArray(valor) && valor.every(v => typeof v === 'string' && v.trim());
-
-    if (
-        !plan ||
-        !(plan.semanasAtras === null ||
-            (Number.isSafeInteger(plan.semanasAtras) &&
-             plan.semanasAtras >= 0 && plan.semanasAtras <= 5200)) ||
-        !(plan.ultimasSemanas == null || (Number.isInteger(plan.ultimasSemanas) &&
-            plan.ultimasSemanas >= 1 && plan.ultimasSemanas <= 5200)) ||
-        typeof plan.mesPasado !== 'boolean' ||
-        !Array.isArray(plan.meses) ||
-        !plan.meses.every(m => m && Number.isInteger(m.mes) && m.mes >= 1 && m.mes <= 12 &&
-            (m.anio === null || (Number.isInteger(m.anio) && m.anio >= 1000 && m.anio <= 9999))) ||
-        !Array.isArray(plan.rangos) ||
-        !plan.rangos.every(r => r && fechaValida(r.desde) && fechaValida(r.hasta) &&
-            r.desde <= r.hasta) ||
-        !listaTexto(plan.marcas) ||
-        !listaTexto(plan.terminosTitulo) ||
-        !['asc', 'desc'].includes(plan.orden)
-    ) {
-        throw new Error('Plan de búsqueda de avisos no válido');
-    }
-}
-
-function filtrarAvisos(question, plan, hoy) {
+// El filtro local solo se usa para consultas exclusivamente temporales.
+function filtrarPeriodo(filas, plan, hoy) {
     const rangos = calcularRangos(plan, hoy);
-    const marcas = plan.marcas.map(normalizar);
-    const terminos = plan.terminosTitulo.map(normalizar);
-    const vistos = new Set();
-
-    const avisos = leerCsv(question).filter(aviso => {
+    return filas.filter(aviso => {
         const fecha = aviso.lastmod.slice(0, 10);
-        if (rangos.length && !rangos.some(r => fecha >= r.desde && fecha <= r.hasta)) {
-            return false;
-        }
-        if (marcas.length && !marcas.includes(normalizar(aviso.marca))) return false;
-
-        const titulo = normalizar(aviso.titulo);
-        if (!terminos.every(termino => titulo.includes(termino))) return false;
-
-        const clave = JSON.stringify(aviso);
-        if (vistos.has(clave)) return false;
-        vistos.add(clave);
-        return true;
+        return rangos.some(r => fecha >= r.desde && fecha <= r.hasta);
+    }).sort((a, b) => {
+        const fecha = a.lastmod.localeCompare(b.lastmod);
+        return (plan.orden === 'asc' ? fecha : -fecha) || a.id_contenido.localeCompare(b.id_contenido);
     });
-
-    avisos.sort((a, b) => {
-        const porFecha = a.lastmod.localeCompare(b.lastmod);
-        if (porFecha !== 0) return plan.orden === 'asc' ? porFecha : -porFecha;
-        return a.id_contenido.localeCompare(b.id_contenido);
-    });
-
-    return avisos;
 }
 
-module.exports = { parseGeneratedJsonString, fechaMadrid, planTemporalDirecto, validarPlan, filtrarAvisos };
+function claveTitulo(texto) {
+    return normalizar(texto).replace(/[^\p{L}\p{N}+#%]+/gu, ' ').trim();
+}
+
+function construirValue(ordenados) {
+    const value = [];
+    const vistos = new Set();
+    for (const aviso of ordenados) {
+        if (!aviso || vistos.has(aviso.id_contenido)) continue;
+        vistos.add(aviso.id_contenido);
+        // value.push({ scoring: 8 - value.length, id_contenido: aviso.id_contenido, titulo: aviso.titulo });
+        const { id_contenido, titulo, lastmod, marca } = aviso;
+        value.push({ scoring: 8 - value.length, id_contenido, titulo, lastmod, marca });
+        if (value.length === 8) break;
+    }
+    return value;
+}
+
+function ordenarPorRelevancia(resultado, filas) {
+    if (!Array.isArray(resultado?.value)) throw new Error('LiteLLM no devolvió una lista value');
+    const porId = new Map(filas.map(fila => [fila.id_contenido, fila]));
+    const validos = resultado.value.filter(item => porId.has(item?.id_contenido) &&
+        Number.isInteger(item.scoring) && item.scoring >= 1 && item.scoring <= 8);
+    if (resultado.value.length && !validos.length) throw new Error('LiteLLM no devolvió identificadores y puntuaciones válidos');
+    // El título siempre se recupera del CSV, nunca se sustituye por texto del modelo.
+    return validos.sort((a, b) => b.scoring - a.scoring).map(item => porId.get(item.id_contenido));
+}
+
+module.exports = { parseGeneratedJsonString, fechaMadrid, planTemporalDirecto, leerCsv,
+    filtrarPeriodo, claveTitulo, construirValue, ordenarPorRelevancia };
+
+// Filtro de títulos anterior y exportaciones originales.
+// function filtrarAvisos(question, plan, hoy) {
+//     const rangos = calcularRangos(plan, hoy);
+//     const marcas = plan.marcas.map(normalizar);
+//     const terminos = plan.terminosTitulo.map(normalizar);
+//     const vistos = new Set();
+//
+//     const avisos = leerCsv(question).filter(aviso => {
+//         const fecha = aviso.lastmod.slice(0, 10);
+//         if (rangos.length && !rangos.some(r => fecha >= r.desde && fecha <= r.hasta)) {
+//             return false;
+//         }
+//         if (marcas.length && !marcas.includes(normalizar(aviso.marca))) return false;
+//
+//         const titulo = normalizar(aviso.titulo);
+//         if (!terminos.every(termino => titulo.includes(termino))) return false;
+//
+//         const clave = JSON.stringify(aviso);
+//         if (vistos.has(clave)) return false;
+//         vistos.add(clave);
+//         return true;
+//     });
+//
+//     avisos.sort((a, b) => {
+//         const porFecha = a.lastmod.localeCompare(b.lastmod);
+//         if (porFecha !== 0) return plan.orden === 'asc' ? porFecha : -porFecha;
+//         return a.id_contenido.localeCompare(b.id_contenido);
+//     });
+//
+//     return avisos;
+// }
+//
+// module.exports = { parseGeneratedJsonString, fechaMadrid, planTemporalDirecto, validarPlan, filtrarAvisos };

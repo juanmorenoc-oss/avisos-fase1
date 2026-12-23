@@ -1,5 +1,7 @@
 const axios = require('axios');
-const { fechaMadrid, planTemporalDirecto, validarPlan, filtrarAvisos } = require('./utils');
+// const { fechaMadrid, planTemporalDirecto, validarPlan, filtrarAvisos } = require('./utils');
+const { fechaMadrid, planTemporalDirecto, leerCsv, filtrarPeriodo,
+    claveTitulo, construirValue, ordenarPorRelevancia } = require('./utils');
 const PROMPT = require('./prompts/ava-avisos');
 
 // Flujo anterior de llm-repository, pendiente de borrar.
@@ -41,7 +43,7 @@ const PROMPT = require('./prompts/ava-avisos');
 //     }
 // }
 
-async function callLiteLLM(texto, hoy) {
+async function callLiteLLM(texto, hoy, avisos) {
     const token = process.env.LITELLM_TOKEN;
     const url = process.env.URL_LITELLM;
     const model = process.env.LLM_MODEL;
@@ -58,7 +60,8 @@ async function callLiteLLM(texto, hoy) {
             response_format: { type: 'json_object' },
             messages: [
                 { role: 'system', content: `${PROMPT}\nFecha de referencia en Madrid: ${hoy}` },
-                { role: 'user', content: JSON.stringify({ consulta: texto }) }
+                // { role: 'user', content: JSON.stringify({ consulta: texto }) }
+                { role: 'user', content: JSON.stringify({ consulta: texto, avisos }) }
             ]
         }, {
             headers: { Authorization: `Bearer ${token}` }
@@ -73,13 +76,48 @@ async function callLiteLLM(texto, hoy) {
     return JSON.parse(contenido);
 }
 
+// Flujo anterior basado en el plan de LiteLLM.
+// async function LLMCall({ text, question }) {
+//     const hoy = fechaMadrid();
+//     const plan = planTemporalDirecto(text) ?? await callLiteLLM(text, hoy);
+//     validarPlan(plan);
+//
+//     const avisos = filtrarAvisos(question, plan, hoy);
+//     return { generatedText: JSON.stringify({ value: avisos }) };
+// }
+
 async function LLMCall({ text, question }) {
     const hoy = fechaMadrid();
-    const plan = planTemporalDirecto(text) ?? await callLiteLLM(text, hoy);
-    validarPlan(plan);
-
-    const avisos = filtrarAvisos(question, plan, hoy);
-    return { generatedText: JSON.stringify({ value: avisos }) };
+    const filas = leerCsv(question)
+        .filter(fila => fila.id_contenido.trim() && fila.titulo.trim())
+        .map(({ id_contenido, titulo, lastmod, marca }) => ({ id_contenido, titulo, lastmod, marca }));
+    const periodo = planTemporalDirecto(text);
+    let ordenados;
+    if (periodo) {
+        ordenados = filtrarPeriodo(filas, periodo, hoy);
+    } else {
+        const consulta = claveTitulo(text);
+        // Antes solo se reconocía el título completo.
+        // const exactos = filas.filter(fila => consulta && claveTitulo(fila.titulo) === consulta);
+        // Una frase literal también puede ser el inicio o parte del título de varios avisos.
+        const frase = consulta.split(' ').length >= 2 && !planTemporalDirecto(consulta) && !/^\d{1,2} (?:de )?[a-z]+(?: (?:de )?\d{4})?$/.test(consulta);
+        const exactos = [];
+        const parciales = [];
+        for (const fila of filas) {
+            const titulo = claveTitulo(fila.titulo);
+            if (consulta && titulo === consulta) exactos.push(fila);
+            else if (frase && (' ' + titulo + ' ').includes(' ' + consulta + ' ')) parciales.push(fila);
+        }
+        if (exactos.length || parciales.length || !filas.length || !consulta) {
+            const porFecha = (a, b) => b.lastmod.localeCompare(a.lastmod)
+                || a.id_contenido.localeCompare(b.id_contenido);
+            ordenados = [...exactos.sort(porFecha), ...parciales.sort(porFecha)];
+        } else {
+            const resultado = await callLiteLLM(text, hoy, filas);
+            ordenados = ordenarPorRelevancia(resultado, filas);
+        }
+    }
+    return { generatedText: JSON.stringify({ value: construirValue(ordenados) }) };
 }
 
 module.exports = { LLMCall, callLiteLLM };
