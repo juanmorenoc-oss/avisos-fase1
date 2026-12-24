@@ -1,4 +1,18 @@
+const { inspect } = require('node:util');
 const { MESES, NUMEROS } = require('./config-avisos');
+
+// El orquestador guarda error.message y escribe el objeto en la consola.
+// Conservamos el detalle para la API y mostramos un resumen en la consola.
+class ErrorAvisos extends Error {
+    constructor(mensaje, resumen = 'Respuesta de avisos no válida') {
+        super(mensaje);
+        this.resumen = resumen;
+    }
+
+    [inspect.custom]() {
+        return this.resumen;
+    }
+}
 
 function extractJson(text) {
   let start = text.indexOf('{');
@@ -27,9 +41,8 @@ function parseGeneratedJsonString(generatedText) {
     }
 
     return JSON.parse(jsonString);
-  } catch (error) {
-    console.error('Error al parsear el JSON LLM:', error);
-    console.log('Texto recibido:', generatedText);
+  } catch {
+    console.error('[Avisos] No se pudo interpretar la respuesta JSON');
     return null;
   }
 }
@@ -295,18 +308,80 @@ function construirValue(ordenados) {
     return value;
 }
 
-function ordenarPorRelevancia(resultado, filas) {
-    if (!Array.isArray(resultado?.value)) throw new Error('LiteLLM no devolvió una lista value');
-    const porId = new Map(filas.map(fila => [fila.id_contenido, fila]));
-    const validos = resultado.value.filter(item => porId.has(item?.id_contenido) &&
-        Number.isInteger(item.scoring) && item.scoring >= 1 && item.scoring <= 8);
-    if (resultado.value.length && !validos.length) throw new Error('LiteLLM no devolvió identificadores y puntuaciones válidos');
-    // El título siempre se recupera del CSV, nunca se sustituye por texto del modelo.
-    return validos.sort((a, b) => b.scoring - a.scoring).map(item => porId.get(item.id_contenido));
+function porFecha(a, b) {
+    return b.lastmod.localeCompare(a.lastmod) || a.id_contenido.localeCompare(b.id_contenido);
 }
 
-module.exports = { parseGeneratedJsonString, fechaMadrid, planTemporalDirecto, leerCsv,
-    filtrarPeriodo, claveTitulo, construirValue, ordenarPorRelevancia };
+// La consulta ya está normalizada. Solo se unen fragmentos que forman una
+// palabra entera del título. Una coincidencia literal siempre tiene prioridad.
+function buscarPorTitulo(consulta, filas) {
+    if (!consulta || !filas.length) return { locales: [] };
+    if (/^(?:que )?avisos(?: hay)?(?: disponibles| recientes)?$/.test(consulta)) {
+        return { locales: [...filas].sort(porFecha) };
+    }
+
+    const partes = consulta.split(' ');
+    const frase = partes.length >= 2 && !planTemporalDirecto(consulta) &&
+        !/^\d{1,2} (?:de )?[a-z]+(?: (?:de )?\d{4})?$/.test(consulta);
+    const unida = partes.join('');
+    const palabra = (partes.length === 1 || frase) && unida.length >= 8 &&
+        partes.every(p => /^[a-z]{2,}$/.test(p)) &&
+        !filas.some(f => claveTitulo(f.marca) === unida);
+
+    const exactos = [];
+    const parciales = [];
+    const porPalabra = [];
+    const titulos = filas.map(f => claveTitulo(f.titulo));
+    for (const [i, titulo] of titulos.entries()) {
+        if (titulo === consulta) exactos.push(filas[i]);
+        else if (frase && (' ' + titulo + ' ').includes(' ' + consulta + ' ')) parciales.push(filas[i]);
+        else if (palabra && titulo.split(' ').includes(unida)) porPalabra.push(filas[i]);
+    }
+    if (exactos.length || parciales.length) {
+        return { locales: [...exactos.sort(porFecha), ...parciales.sort(porFecha)] };
+    }
+    // Si hay varios títulos diferentes, la IA debe decidir su relevancia.
+    if (porPalabra.length && new Set(porPalabra.map(f => claveTitulo(f.titulo))).size === 1) {
+        return { locales: porPalabra.sort(porFecha) };
+    }
+
+    // Solo acotar cuando un título reúne dos o más términos significativos
+    // y no falta ninguno. Incluir también los que comparten un solo término.
+    const claves = [...new Set(partes.filter(p => p.length >= 4 &&
+        !['aviso', 'avisos', 'para', 'sobre', 'como', 'desde', 'hasta', 'entre'].includes(p)))];
+    if (process.env.AVISOS_PRESELECCION !== '0' && claves.length >= 2 &&
+        !/\b(?:o|ni|no|sin|menos|excepto|salvo)\b/.test(consulta)) {
+        const titulosPorPalabra = titulos.map(t => new Set(t.split(' ')));
+        if (titulosPorPalabra.some(t => claves.every(p => t.has(p)))) {
+            return { candidatos: filas.filter((_, i) => claves.some(p => titulosPorPalabra[i].has(p))) };
+        }
+    }
+    // Sin evidencia suficiente, conservar todos los avisos para la búsqueda semántica.
+    return { candidatos: filas };
+}
+
+// Las referencias son posiciones (desde 1) en esta petición, nunca IDs del CSV.
+function ordenarPorRelevancia(resultado, filas) {
+    const referencias = resultado?.value;
+    if (!Array.isArray(referencias)) throw new ErrorAvisos('LiteLLM no devolvió una lista value');
+    const validas = referencias.filter(n => Number.isInteger(n) && n >= 1 && n <= filas.length);
+    if (referencias.length && !validas.length) throw new ErrorAvisos('LiteLLM no devolvió referencias válidas');
+    return validas.map(n => filas[n - 1]);
+}
+
+// Anteriormente el modelo devolvía identificadores y puntuaciones.
+// function ordenarPorRelevancia(resultado, filas) {
+//     if (!Array.isArray(resultado?.value)) throw new Error('LiteLLM no devolvió una lista value');
+//     const porId = new Map(filas.map(fila => [fila.id_contenido, fila]));
+//     const validos = resultado.value.filter(item => porId.has(item?.id_contenido) &&
+//         Number.isInteger(item.scoring) && item.scoring >= 1 && item.scoring <= 8);
+//     if (resultado.value.length && !validos.length) throw new Error('LiteLLM no devolvió identificadores y puntuaciones válidos');
+//     // El título siempre se recupera del CSV, nunca se sustituye por texto del modelo.
+//     return validos.sort((a, b) => b.scoring - a.scoring).map(item => porId.get(item.id_contenido));
+// }
+
+module.exports = { ErrorAvisos, parseGeneratedJsonString, fechaMadrid, planTemporalDirecto, leerCsv,
+    filtrarPeriodo, claveTitulo, buscarPorTitulo, construirValue, ordenarPorRelevancia };
 
 // Filtro de títulos anterior y exportaciones originales.
 // function filtrarAvisos(question, plan, hoy) {
